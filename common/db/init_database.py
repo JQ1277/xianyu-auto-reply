@@ -1503,6 +1503,7 @@ class DatabaseInitializer:
             CREATE TABLE IF NOT EXISTS xy_product_materials (
                 id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
                 user_id BIGINT NOT NULL COMMENT '所属用户ID',
+                delivery_card_id BIGINT DEFAULT NULL COMMENT '发布后预绑的自有卡券ID',
                 title VARCHAR(200) NOT NULL COMMENT '商品标题',
                 description TEXT NOT NULL COMMENT '商品描述',
                 price DECIMAL(12,2) NOT NULL COMMENT '价格',
@@ -1711,6 +1712,9 @@ class DatabaseInitializer:
                 status VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/publishing/success/failed',
                 item_url VARCHAR(500) DEFAULT NULL COMMENT '发布成功后的商品链接',
                 item_id VARCHAR(64) DEFAULT NULL COMMENT '发布成功后的商品ID',
+                delivery_card_id BIGINT DEFAULT NULL COMMENT '提交发布时的卡券ID',
+                card_bind_status VARCHAR(20) DEFAULT NULL COMMENT '绑卡状态',
+                card_bind_error VARCHAR(500) DEFAULT NULL COMMENT '绑卡失败原因',
                 error_message VARCHAR(1000) DEFAULT NULL COMMENT '失败原因',
                 resolved_address_id BIGINT DEFAULT NULL COMMENT '本次发布命中的地址池ID',
                 resolved_address_text VARCHAR(200) DEFAULT NULL COMMENT '本次发布实际使用的地址搜索词',
@@ -2095,6 +2099,7 @@ class DatabaseInitializer:
             ("renew_expire_at", "DATETIME DEFAULT NULL COMMENT '续期Token过期时间'", "expire_at"),
         ],
         "xy_product_materials": [
+            ("delivery_card_id", "BIGINT DEFAULT NULL COMMENT '发布后预绑的自有卡券ID'", "user_id"),
             ("price_mode", "VARCHAR(20) NOT NULL DEFAULT 'fixed' COMMENT '价格模式：fixed-固定价格，random-随机价格'", "price"),
             ("price_min", "DECIMAL(12,2) DEFAULT NULL COMMENT '随机价格最小值'", "price_mode"),
             ("price_max", "DECIMAL(12,2) DEFAULT NULL COMMENT '随机价格最大值'", "price_min"),
@@ -2312,6 +2317,9 @@ class DatabaseInitializer:
             ("reject_reason", "VARCHAR(512) COMMENT '拒绝原因'", "remark"),
         ],
         "xy_publish_logs": [
+            ("delivery_card_id", "BIGINT DEFAULT NULL COMMENT '提交发布时的卡券ID'", "item_id"),
+            ("card_bind_status", "VARCHAR(20) DEFAULT NULL COMMENT '绑卡状态'", "delivery_card_id"),
+            ("card_bind_error", "VARCHAR(500) DEFAULT NULL COMMENT '绑卡失败原因'", "card_bind_status"),
             ("resolved_address_id", "BIGINT DEFAULT NULL COMMENT '本次发布命中的地址池ID'", "error_message"),
             ("resolved_address_text", "VARCHAR(200) DEFAULT NULL COMMENT '本次发布实际使用的地址搜索词'", "resolved_address_id"),
             ("address_source", "VARCHAR(20) DEFAULT NULL COMMENT '地址来源：material/account_pool/global_pool'", "resolved_address_text"),

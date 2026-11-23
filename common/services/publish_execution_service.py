@@ -21,6 +21,7 @@ from common.db.session import async_session_maker
 from common.models.xy_account import XYAccount
 from common.services.item_service import ItemService
 from common.services.publish_address_service import PublishAddressService
+from common.services.publish_card_binding import bind_card_after_publish, card_binding_fields
 from common.services.publish_log_service import PublishLogService
 from common.services.xianyu_publish_service import (
     detect_publish_account_capability,
@@ -106,6 +107,7 @@ async def execute_single_publish(
     publish_request_id: str | None = None,
     source_event_id: int | None = None,
     enable_idempotency: bool = False,
+    delivery_card_id: int | None = None,
 ) -> Dict[str, Any]:
     """执行单品发布并返回统一结果。
 
@@ -171,6 +173,7 @@ async def execute_single_publish(
                 description=item_data.get("description", ""),
                 price=str(item_data.get("price", "")),
                 material_id=item_data.get("id"),
+                delivery_card_id=delivery_card_id,
                 publish_request_id=publish_request_id,
                 source_event_id=source_event_id,
                 status="failed",
@@ -180,6 +183,7 @@ async def execute_single_publish(
             "success": False,
             "message": error_message,
             "log_id": log.id,
+            **card_binding_fields(log),
         }
 
     try:
@@ -197,12 +201,13 @@ async def execute_single_publish(
                 description=item_data.get("description", ""),
                 price=str(item_data.get("price", "")),
                 material_id=item_data.get("id"),
+                delivery_card_id=delivery_card_id,
                 publish_request_id=publish_request_id,
                 source_event_id=source_event_id,
                 status="failed",
                 error_message=str(exc),
             )
-        return {"success": False, "message": str(exc), "log_id": log.id}
+        return {"success": False, "message": str(exc), "log_id": log.id, **card_binding_fields(log)}
 
     publish_item_data = resolved_address.apply_to_item_data(item_data)
     if existing_log and existing_log.status == "failed":
@@ -229,6 +234,7 @@ async def execute_single_publish(
                 description=item_data.get("description", ""),
                 price=str(item_data.get("price", "")),
                 material_id=item_data.get("id"),
+                delivery_card_id=delivery_card_id,
                 status="publishing",
                 publish_request_id=publish_request_id,
                 source_event_id=source_event_id,
@@ -336,6 +342,12 @@ async def execute_single_publish(
                 f"发布后保存刷新 Cookie 失败: account_id={account.account_id}, error={cookie_exc}"
             )
 
+    binding_info = {}
+    if delivery_card_id is not None:
+        binding_info = {
+            "delivery_card_id": delivery_card_id,
+            "card_bind_status": "pending" if publish_unknown or result.get("success") else "skipped",
+        }
     try:
         async with async_session_maker() as fresh_session:
             fresh_log_svc = PublishLogService(fresh_session)
@@ -350,6 +362,7 @@ async def execute_single_publish(
                     "unknown": publish_unknown,
                     "message": "发布请求结果未知，请先对账" if publish_unknown else f"发布异常: {str(pub_error)}",
                     "log_id": log.id,
+                    **binding_info,
                 }
 
             if publish_unknown:
@@ -404,6 +417,8 @@ async def execute_single_publish(
                 item_id=result_item_id or None,
                 error_message=None if publish_success else result.get("message"),
             )
+        if publish_success and delivery_card_id is not None:
+            binding_info = await bind_card_after_publish(log.id, user_id, delivery_card_id)
     except Exception as db_err:
         logger.error(f"更新发布日志失败: {db_err}")
         if is_auto_relist_publish and publish_request_id:
@@ -418,7 +433,7 @@ async def execute_single_publish(
             }
 
     if pub_error:
-        return {"success": False, "message": f"发布异常: {str(pub_error)}", "log_id": log.id}
+        return {"success": False, "message": f"发布异常: {str(pub_error)}", "log_id": log.id, **binding_info}
 
     publish_success = bool(result.get("success", False))
     sync_info = {
@@ -444,5 +459,6 @@ async def execute_single_publish(
         "item_url": result.get("item_url"),
         "item_id": result.get("item_id"),
         "log_id": log.id,
+        **binding_info,
         **sync_info,
     }

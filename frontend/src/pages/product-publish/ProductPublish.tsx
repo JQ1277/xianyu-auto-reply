@@ -6,9 +6,10 @@ import React, { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { CheckCircle, ExternalLink, FolderOpen, Loader2, RefreshCw, Send, Trash2, Upload, XCircle } from 'lucide-react'
 import { getAccountDetails } from '@/api/accounts'
-import { getPublishAccountCapability, publishSingle, type MaterialVideo, type ProductMaterial, type PublishAccountCapability, uploadProductImages, uploadProductVideos } from '@/api/productPublish'
+import { getPublishAccountCapability, publishSingle, type MaterialVideo, type ProductMaterial, type PublishAccountCapability, type PublishSingleResponseData, uploadProductImages, uploadProductVideos } from '@/api/productPublish'
 import { PageLoading } from '@/components/common/Loading'
 import { useUIStore } from '@/store/uiStore'
+import { useAuthStore } from '@/store/authStore'
 import { getApiErrorMessage } from '@/utils/apiError'
 import ProductPublishForm from './ProductPublishForm'
 import ProductVideoUploader from './ProductVideoUploader'
@@ -58,7 +59,9 @@ export function ProductPublish() {
   const [categoryLocked, setCategoryLocked] = useState(false)
   const [imagePaths, setImagePaths] = useState<string[]>([])
   const [imagePreviews, setImagePreviews] = useState<string[]>([])
-  const [result, setResult] = useState<{ success: boolean; message: string; item_url?: string; sync_status?: 'success' | 'failed' | 'skipped'; sync_message?: string; sync_total_count?: number; sync_saved_count?: number } | null>(null)
+  const currentUserId = useAuthStore((state) => state.user?.user_id)
+  const [sourceMaterial, setSourceMaterial] = useState<ProductMaterial | null>(null)
+  const [result, setResult] = useState<({ success: boolean; message: string } & PublishSingleResponseData) | null>(null)
   const [form, setForm] = useState<PublishForm>({
     account_id: '', title: '', description: '', price: '', original_price: '', category: '',
     platform_category_id: '', platform_category_name: '', platform_channel_category_id: '', platform_channel_category_name: '', platform_leaf_id: '', platform_tb_category_id: '', platform_category_path: [], platform_attributes: [], category_source: 'manual', videos: [], quantity: 1,
@@ -191,6 +194,7 @@ export function ProductPublish() {
         || material.platform_category_path?.length,
     )
     setCategoryLocked(hasImportedCategory)
+    setSourceMaterial(material.user_id === currentUserId ? material : null)
     setForm((current) => {
       const importedShippingMethod = material.shipping_method || (material.postage > 0 ? 'fixed' : 'free')
       return { ...current, title: material.title, description: material.description, price: selectedPrices.price, original_price: material.original_price ? String(material.original_price) : '', category: material.category || '', address: material.address || '', address_expected_text: material.address_expected_text || undefined, platform_category_id: material.platform_category_id || '', platform_category_name: material.platform_category_name || '', platform_channel_category_id: material.platform_channel_category_id || '', platform_channel_category_name: material.platform_channel_category_name || '', platform_leaf_id: material.platform_leaf_id || '', platform_tb_category_id: material.platform_tb_category_id || '', platform_category_path: material.platform_category_path || [], platform_attributes: material.platform_attributes || [], category_source: material.category_source || 'manual', category_confidence: material.category_confidence ?? undefined, videos: personalAccount ? [] : material.videos || [], quantity: personalAccount ? PERSONAL_SELLER_DEFAULT_STOCK : material.quantity || 1, delivery_method: material.delivery_method || 'express', shipping_method: importedShippingMethod, support_pickup: Boolean(material.support_pickup), postage: String(material.postage ?? 0), brand: material.brand || '', condition: material.condition || '全新', specifications: imported.specifications, sku_rows: imported.skuRows }
@@ -236,12 +240,13 @@ export function ProductPublish() {
     setSubmitting(true); setResult(null)
     try {
       const response = await publishSingle({
+        material_id: sourceMaterial?.id,
         account_id: form.account_id, title: form.title, description: form.description, price: publishPrice, original_price: form.original_price ? parseFloat(form.original_price) : undefined, category: form.category || undefined,
         platform_category_id: form.platform_category_id || undefined, platform_category_name: form.platform_category_name || undefined, platform_channel_category_id: form.platform_channel_category_id || undefined, platform_channel_category_name: form.platform_channel_category_name || undefined, platform_leaf_id: form.platform_leaf_id || undefined, platform_tb_category_id: form.platform_tb_category_id || undefined, platform_attributes: form.platform_attributes, platform_category_path: form.platform_category_path, category_source: form.category_source, category_confidence: form.category_confidence,
         images: imagePaths, videos: accountCapability.is_fish_shop ? form.videos : [], quantity: accountCapability.is_fish_shop ? form.quantity : PERSONAL_SELLER_DEFAULT_STOCK, specifications: form.specifications.map((spec) => ({ name: spec.name, support_image: spec.supportImage, values: spec.values.map((value) => ({ name: value.name, image: value.image || undefined })) })), sku_rows: form.sku_rows.map((row) => ({ specs: row.specs, price: parseFloat(row.price), stock: parseInt(row.stock, 10) || 0 })), stock: accountCapability.is_fish_shop ? form.quantity : PERSONAL_SELLER_DEFAULT_STOCK, address: form.address || undefined, address_expected_text: form.address_expected_text || undefined, delivery_method: form.delivery_method, shipping_method: form.shipping_method, support_pickup: form.support_pickup, postage: parseFloat(form.postage) || 0, brand: form.brand || undefined, condition: form.condition,
       })
       const message = response.message || (response.success ? '商品发布成功' : '发布失败')
-      setResult({ success: response.success, message, item_url: response.data?.item_url || undefined, sync_status: response.data?.sync_status || undefined, sync_message: response.data?.sync_message || undefined, sync_total_count: response.data?.sync_total_count || 0, sync_saved_count: response.data?.sync_saved_count || 0 })
+      setResult({ success: response.success, message, ...response.data })
       addToast({ type: response.success ? 'success' : 'error', message })
     } catch { addToast({ type: 'error', message: '发布请求失败，请重试' }); setResult({ success: false, message: '网络错误，请重试' }) } finally { setSubmitting(false) }
   }
@@ -253,9 +258,23 @@ export function ProductPublish() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="xl:col-span-2"><ProductPublishForm form={form} setForm={setForm} accounts={accounts} onUploadSpecImage={handleSpecUpload} categoryLocked={categoryLocked} onCategoryEdit={() => setCategoryLocked(false)} accountCapability={accountCapability} capabilityLoading={capabilityLoading} /></motion.div>
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="space-y-4">
+          {sourceMaterial && (
+            <div className="vben-card">
+              <div className="vben-card-body text-sm">
+                发布预览 · {sourceMaterial.delivery_card_id != null ? `预绑卡券 #${sourceMaterial.delivery_card_id}` : '不预绑卡券'}
+              </div>
+            </div>
+          )}
           <div className="vben-card"><div className="vben-card-header"><h2 className="vben-card-title">{supportsVideo ? '宝贝图片与视频' : '宝贝图片'} <span className="text-red-500 ml-1">*</span></h2><span className="text-xs text-slate-400">{imagePreviews.length}/9 图{supportsVideo ? ` · ${form.videos.length}/3 视频` : ''}</span></div><div className="vben-card-body"><div className="flex flex-wrap gap-2">{imagePreviews.map((url, index) => <div key={`${url}-${index}`} className="relative w-20 h-20 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-600 group"><img src={url} alt="" className="w-full h-full object-cover" />{index === 0 && <span className="absolute bottom-0 left-0 right-0 bg-blue-500/80 text-white text-[10px] text-center py-0.5">首图</span>}<button type="button" title="移除图片" onClick={() => { setImagePaths((current) => current.filter((_, itemIndex) => itemIndex !== index)); setImagePreviews((current) => current.filter((_, itemIndex) => itemIndex !== index)) }} className="absolute top-0.5 right-0.5 bg-black/60 hover:bg-red-500 text-white rounded p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 className="w-3 h-3" /></button></div>)}{imagePreviews.length < 9 && <button type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading} className="w-20 h-20 border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-lg flex flex-col items-center justify-center text-slate-400 hover:border-blue-400 hover:text-blue-500 transition-colors disabled:opacity-50">{uploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5" />}<span className="text-xs mt-1">{uploading ? '上传中' : '添加首图'}</span></button>}</div><input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleImageChange} disabled={uploading} />{supportsVideo && <ProductVideoUploader videos={form.videos} onUploadVideo={handleVideoUpload} onChange={(videos) => setForm((current) => ({ ...current, videos }))} />}</div></div>
           <div className="vben-card"><div className="vben-card-body space-y-3">{capabilityError && !capabilityLoading && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"><p>{capabilityError}</p><button type="button" className="btn-ios-secondary mt-2 w-full" onClick={() => setCapabilityRetryToken((current) => current + 1)}><RefreshCw className="w-4 h-4" />重新检测账号能力</button></div>}{!capabilityError && !capabilityLoading && !accountCapability && <p className="text-sm text-amber-600 dark:text-amber-400">{accounts.length === 0 ? '当前没有可用的闲鱼账号，请先到「账号管理」添加账号后再发布' : '请先在左侧选择发布账号，选定后会自动检测该账号的发布能力'}</p>}<button className="btn-ios-primary w-full" disabled={submitting || uploading || capabilityLoading || !accountCapability} onClick={handlePublish}>{submitting ? <><Loader2 className="w-4 h-4 animate-spin" />正在调用闲鱼接口...</> : capabilityLoading ? <><Loader2 className="w-4 h-4 animate-spin" />检测账号能力...</> : <><Send className="w-4 h-4" />立即发布</>}</button>{submitting && <p className="text-xs text-slate-400 text-center">接口发布中，请勿重复提交</p>}</div></div>
           {result && <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`vben-card border-l-4 ${result.success ? 'border-l-green-500' : 'border-l-red-500'}`}><div className="vben-card-body"><div className="flex items-start gap-3">{result.success ? <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0 mt-0.5" /> : <XCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />}<div className="flex-1"><p className={`font-medium ${result.success ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'}`}>{result.message}</p>{result.item_url && <a href={result.item_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-500 hover:underline flex items-center gap-1 mt-1"><ExternalLink className="w-3 h-3" />查看商品</a>}{(result.sync_status === 'success' || result.sync_status === 'failed') && <p className="text-xs mt-2 text-slate-500 dark:text-slate-300">{result.sync_status === 'success' ? `已自动获取 ${result.sync_total_count || 0} 个商品，入库 ${result.sync_saved_count || 0} 个商品` : result.sync_message}</p>}</div></div></div></motion.div>}
+          {result?.success && result.delivery_card_id != null && (
+            <p className="text-sm text-slate-500">
+              卡券 #{result.delivery_card_id} · {result.card_bind_status === 'bound'
+                ? '已绑定'
+                : `${result.card_bind_error || '绑定尚未完成'}。可在发布日志重试。`}
+            </p>
+          )}
         </motion.div>
       </div>
       {showPicker && <MaterialPickerModal onSelect={applyMaterial} onClose={() => setShowPicker(false)} />}

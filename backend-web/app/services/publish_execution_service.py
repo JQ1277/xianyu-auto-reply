@@ -22,6 +22,7 @@ from app.services.publish_batch_status_service import PublishBatchStatusService
 from app.services.item_service import ItemService
 from common.models.publish_log import PublishLog
 from common.models.xy_account import XYAccount
+from common.services.publish_card_binding import bind_card_after_publish, card_binding_fields
 from common.services.product_material_price import (
     MaterialPriceError,
     format_publish_price,
@@ -61,6 +62,7 @@ class PublishLogService:
         resolved_address_id: int = None,
         resolved_address_text: str = None,
         address_source: str = None,
+        delivery_card_id: int | None = None,
     ) -> PublishLog:
         """创建发布日志条目"""
         log = PublishLog(
@@ -76,6 +78,8 @@ class PublishLogService:
             resolved_address_id=resolved_address_id,
             resolved_address_text=resolved_address_text,
             address_source=address_source,
+            delivery_card_id=delivery_card_id,
+            card_bind_status=("skipped" if status == "failed" else "pending") if delivery_card_id else None,
         )
         self.session.add(log)
         await self.session.commit()
@@ -95,6 +99,8 @@ class PublishLogService:
         log = (await self.session.execute(stmt)).scalar_one_or_none()
         if log:
             log.status = status
+            if status == "failed" and log.card_bind_status == "pending":
+                log.card_bind_status = "skipped"
             if item_url is not None:
                 log.item_url = item_url
             if item_id is not None:
@@ -233,6 +239,7 @@ class PublishExecutorService:
         user_id: int,
         account_id: str,
         item_data: dict,
+        delivery_card_id: int | None = None,
     ) -> Dict[str, Any]:
         """单品发布"""
         return await execute_single_publish(
@@ -241,6 +248,7 @@ class PublishExecutorService:
             account_id=account_id,
             item_data=item_data,
             static_root=STATIC_ROOT,
+            delivery_card_id=delivery_card_id,
         )
 
     async def batch_publish(
@@ -289,6 +297,7 @@ class PublishExecutorService:
                         description=material.get("description", ""),
                         price=str(material.get("price", "")),
                         material_id=material.get("id"),
+                        delivery_card_id=material.get("delivery_card_id"),
                         batch_id=batch_id,
                         status="failed",
                         error_message=account_error,
@@ -335,6 +344,7 @@ class PublishExecutorService:
                         description=material.get("description", ""),
                         price=str(material.get("price", "")),
                         material_id=material.get("id"),
+                        delivery_card_id=material.get("delivery_card_id"),
                         batch_id=batch_id,
                         status="failed",
                         error_message=capability_message,
@@ -358,6 +368,7 @@ class PublishExecutorService:
                         description=material.get("description", ""),
                         price=str(material.get("price", "")),
                         material_id=material.get("id"),
+                        delivery_card_id=material.get("delivery_card_id"),
                         batch_id=batch_id,
                         status="failed",
                         error_message=str(address_error),
@@ -377,6 +388,7 @@ class PublishExecutorService:
                         description=material.get("description", ""),
                         price=str(material.get("price", "")),
                         material_id=material.get("id"),
+                        delivery_card_id=material.get("delivery_card_id"),
                         batch_id=batch_id,
                         status="failed",
                         error_message=str(price_error),
@@ -386,6 +398,7 @@ class PublishExecutorService:
                     continue
 
                 publish_material = resolved_address.apply_to_item_data(priced_material)
+                delivery_card_id = publish_material.pop("delivery_card_id", None)
                 log = await log_svc.create_log(
                     user_id=user_id,
                     account_id=account_id,
@@ -393,6 +406,7 @@ class PublishExecutorService:
                     description=material.get("description", ""),
                     price=publish_price,
                     material_id=material.get("id"),
+                    delivery_card_id=delivery_card_id,
                     batch_id=batch_id,
                     status="publishing",
                     **resolved_address.to_log_fields(),
@@ -429,6 +443,8 @@ class PublishExecutorService:
                             item_url=result.get("item_url"),
                             item_id=result.get("item_id"),
                         )
+                        if delivery_card_id is not None:
+                            await bind_card_after_publish(log.id, user_id, delivery_card_id)
                     else:
                         failed_count += 1
                         await log_svc.update_log(
@@ -505,6 +521,7 @@ def _log_to_dict(log: PublishLog) -> dict:
         "status": log.status,
         "item_url": item_url,
         "item_id": log.item_id,
+        **card_binding_fields(log),
         "error_message": log.error_message,
         "resolved_address_id": log.resolved_address_id,
         "resolved_address_text": log.resolved_address_text,

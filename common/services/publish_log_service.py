@@ -13,6 +13,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.models.publish_log import PublishLog
+from common.services.publish_card_binding import card_binding_fields
 from common.utils.time_utils import safe_isoformat
 
 
@@ -50,6 +51,7 @@ class PublishLogService:
         resolved_address_id: int = None,
         resolved_address_text: str = None,
         address_source: str = None,
+        delivery_card_id: int | None = None,
     ) -> PublishLog:
         """创建发布日志条目。"""
         log = PublishLog(
@@ -67,6 +69,8 @@ class PublishLogService:
             resolved_address_id=resolved_address_id,
             resolved_address_text=resolved_address_text,
             address_source=address_source,
+            delivery_card_id=delivery_card_id,
+            card_bind_status=("skipped" if status == "failed" else "pending") if delivery_card_id else None,
         )
         self.session.add(log)
         await self.session.commit()
@@ -86,6 +90,8 @@ class PublishLogService:
         log = (await self.session.execute(stmt)).scalar_one_or_none()
         if log:
             log.status = status
+            if status == "failed" and log.card_bind_status == "pending":
+                log.card_bind_status = "skipped"
             if item_url is not None:
                 log.item_url = item_url
             if item_id is not None:
@@ -151,6 +157,7 @@ def _log_to_dict(log: PublishLog) -> dict:
         "status": log.status,
         "item_url": log.item_url,
         "item_id": log.item_id,
+        **card_binding_fields(log),
         "error_message": log.error_message,
         "resolved_address_id": log.resolved_address_id,
         "resolved_address_text": log.resolved_address_text,

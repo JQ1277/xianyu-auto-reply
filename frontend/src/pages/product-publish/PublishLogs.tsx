@@ -12,7 +12,7 @@ import { motion } from 'framer-motion'
 import { ScrollText, RefreshCw, ExternalLink, ChevronLeft, ChevronRight, Loader2, Trash2 } from 'lucide-react'
 import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
-import { clearPublishLogs, getPublishLogs, type PublishLog } from '@/api/productPublish'
+import { clearPublishLogs, getPublishLogs, retryPublishCardBinding, type CardBindStatus, type PublishLog } from '@/api/productPublish'
 import { getAccountDetails } from '@/api/accounts'
 import { PageLoading } from '@/components/common/Loading'
 
@@ -21,6 +21,14 @@ const STATUS_CONFIG: Record<string, { label: string; cls: string }> = {
   publishing: { label: '发布中', cls: 'badge-warning' },
   success:    { label: '成功',   cls: 'badge-success' },
   failed:     { label: '失败',   cls: 'badge-danger' },
+}
+
+const CARD_BIND_LABELS: Record<CardBindStatus, string> = {
+  not_requested: '未预绑',
+  pending: '待绑卡',
+  bound: '已绑卡',
+  failed: '绑卡失败',
+  skipped: '未执行',
 }
 
 const ADDRESS_SOURCE_CONFIG: Record<string, { label: string; cls: string }> = {
@@ -46,6 +54,7 @@ export function PublishLogs() {
   const [filterStatus, setFilterStatus] = useState('')
   const [showClearConfirm, setShowClearConfirm] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [retryingLogId, setRetryingLogId] = useState<number | null>(null)
 
   const load = async (p = page, size = pageSize, account = filterAccount, status = filterStatus) => {
     setTableLoading(true)
@@ -112,6 +121,19 @@ export function PublishLogs() {
 
   const formatDate = (d: string) =>
     d ? new Date(d).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '-'
+
+  const handleRetryCardBinding = async (logId: number) => {
+    setRetryingLogId(logId)
+    try {
+      const response = await retryPublishCardBinding(logId)
+      addToast({ type: response.success ? 'success' : 'error', message: response.message || '绑卡处理结束' })
+      await load()
+    } catch {
+      addToast({ type: 'error', message: '无法确认绑卡结果，请刷新日志查看' })
+    } finally {
+      setRetryingLogId(null)
+    }
+  }
 
   if (loading) return <PageLoading />
 
@@ -197,18 +219,19 @@ export function PublishLogs() {
                 <th>商品标题</th>
                 <th>价格</th>
                 <th>所在地</th>
-                <th>状态</th>
+                <th>上架状态</th>
+                <th>绑卡状态</th>
                 <th>结果 / 错误</th>
                 <th>发布时间</th>
               </tr>
             </thead>
             <tbody>
               {tableLoading ? (
-                <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12">
+                <tr><td colSpan={isAdmin ? 9 : 8} className="text-center py-12">
                   <Loader2 className="w-6 h-6 animate-spin text-blue-500 mx-auto" />
                 </td></tr>
               ) : logs.length === 0 ? (
-                <tr><td colSpan={isAdmin ? 8 : 7} className="text-center py-12 text-slate-400">
+                <tr><td colSpan={isAdmin ? 9 : 8} className="text-center py-12 text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <ScrollText className="w-12 h-12 text-slate-300" />
                     <p>暂无发布记录</p>
@@ -249,6 +272,18 @@ export function PublishLogs() {
                       )}
                     </td>
                     <td><span className={s.cls}>{s.label}</span></td>
+                    <td className="max-w-[220px]">
+                      <span className="text-sm">{CARD_BIND_LABELS[log.card_bind_status ?? 'not_requested']}</span>
+                      {log.delivery_card_id != null && <span className="ml-1 text-xs text-slate-500">#{log.delivery_card_id}</span>}
+                      {log.card_bind_error && <p className="text-xs text-red-500">{log.card_bind_error}</p>}
+                      {log.status === 'success' && log.item_id && log.user_id === user?.user_id &&
+                        (log.card_bind_status === 'failed' || log.card_bind_status === 'pending') && (
+                        <button type="button" className="btn-ios-secondary mt-1"
+                          disabled={retryingLogId !== null} onClick={() => handleRetryCardBinding(log.id)}>
+                          {retryingLogId === log.id ? '绑卡中' : '重试绑卡'}
+                        </button>
+                      )}
+                    </td>
                     <td className="max-w-[200px]">
                       {log.item_url ? (
                         <a href={log.item_url} target="_blank" rel="noopener noreferrer"

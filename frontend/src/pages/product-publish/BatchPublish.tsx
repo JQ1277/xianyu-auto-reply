@@ -299,6 +299,7 @@ export function BatchPublish() {
                         <p className="text-sm font-medium truncate text-slate-800 dark:text-slate-100">{m.title}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="text-xs text-amber-600">{formatMaterialPrice(m)}</span>
+                          {m.delivery_card_id != null && <span className="badge-info">预绑卡券 #{m.delivery_card_id}</span>}
                           {isMultiSpec ? (
                             <span className="badge-info flex-shrink-0">多规格 · {specificationCount}类 / {skuCount}组合</span>
                           ) : (

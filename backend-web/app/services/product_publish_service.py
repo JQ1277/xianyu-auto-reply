@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.services.xianyu_item_snapshot import as_bool
 from common.services.xianyu_direct_payload import DirectPublishError, build_sku_payload
+from common.models.card import Card
 from common.models.data_dictionary import XYDataDictionary
 from common.models.product_material import ProductMaterial
 from common.services.product_material_price import (
@@ -242,6 +243,12 @@ class ProductMaterialService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
+    async def _validate_delivery_card(self, user_id: int, card_id: int | None) -> None:
+        if card_id is not None and await self.session.scalar(select(Card.id).where(
+            Card.id == card_id, Card.user_id == user_id, Card.enabled.is_(True), Card.is_deleted.is_(False)
+        )) is None:
+            raise MaterialValidationError("请选择自己的已启用卡券")
+
     async def create(
         self,
         user_id: int,
@@ -249,9 +256,11 @@ class ProductMaterialService:
     ) -> ProductMaterial:
         """创建商品素材，平台分类字段按请求原样保存。"""
         data = _normalize_material_data(data)
+        await self._validate_delivery_card(user_id, data.get("delivery_card_id"))
         shipping_method = str(data.get("shipping_method") or "free")
         material = ProductMaterial(
             user_id=user_id,
+            delivery_card_id=data.get("delivery_card_id"),
             title=data["title"],
             description=data["description"],
             price=float(data["price"]),
@@ -396,6 +405,8 @@ class ProductMaterialService:
             return None
 
         data = _normalize_material_data(data, current=material)
+        if "delivery_card_id" in data and data["delivery_card_id"] != material.delivery_card_id:
+            await self._validate_delivery_card(material.user_id, data["delivery_card_id"])
 
         updatable = [
             "title", "description", "price", "price_mode", "price_min", "price_max", "original_price", "category",
@@ -404,6 +415,7 @@ class ProductMaterialService:
             "platform_leaf_id", "platform_tb_category_id", "platform_category_path", "platform_attributes",
             "category_source", "category_confidence", "images", "videos", "specifications", "sku_rows", "quantity",
             "delivery_method", "shipping_method", "support_pickup", "postage", "address", "address_expected_text", "brand", "condition", "remark",
+            "delivery_card_id",
         ]
         for field in updatable:
             if field in data:
@@ -461,6 +473,7 @@ def _material_to_dict(m: ProductMaterial) -> dict:
     return {
         "id": m.id,
         "user_id": m.user_id,
+        "delivery_card_id": m.delivery_card_id,
         "title": m.title,
         "description": m.description,
         "price": float(m.price) if m.price is not None else 0,

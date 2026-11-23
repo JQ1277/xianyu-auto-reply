@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from itertools import product
+from typing import TYPE_CHECKING
 
 from loguru import logger
 from sqlalchemy import or_, select, update
@@ -11,6 +12,10 @@ from common.models.card_item_relation import CardItemRelation
 from common.services.card_access import (
     CardAccess, CardAccessError, preserved_card_item_ids, relation_access_condition,
 )
+
+
+if TYPE_CHECKING:
+    from common.models.publish_log import PublishLog
 
 
 class CardRelations:
@@ -227,6 +232,38 @@ class CardRelations:
         added = await self._upsert_bindings(user_id, list(product(ids, values)))
         logger.info("卡券批量绑定: user_id={}, added={}", user_id, added)
         return {"success_count": added, "fail_count": 0}
+
+    async def bind_published_card(self, log: PublishLog) -> None:
+        """用调用方已锁定的成功发布日志，在同步商品目录前增量绑卡。"""
+        if log.status != "success" or not log.item_id or log.delivery_card_id is None:
+            raise CardAccessError("发布结果缺少商品 ID 或预绑卡券")
+        item_ids = [log.item_id]
+        access = CardAccess(self.session)
+        # 发布日志证明未同步商品的归属；目录已有其他用户的商品仍拒绝绑定。
+        await access.require_items(item_ids, log.user_id, preserved={log.item_id})
+        locked_card_ids = await self._lock_item_cards(item_ids, log.user_id, [log.delivery_card_id])
+        card = (await access.require_cards([log.delivery_card_id], log.user_id, lock=True))[0]
+        if not card.enabled:
+            raise CardAccessError("原卡券已停用")
+
+        rows = await self._lock_item_relations(item_ids, log.user_id, locked_card_ids)
+        card_ids = [card.id]
+        if not any(not row.is_deleted for row in rows):
+            # 保存仍可回退的同商品旧绑定。已有历史的卡券交给上游墓碑规则处理。
+            legacy_ids = set((await self.session.scalars(select(Card.id).where(
+                Card.id.in_(locked_card_ids), Card.user_id == log.user_id,
+                Card.item_id == log.item_id, Card.is_deleted.is_(False),
+            ).with_for_update())).all())
+            if legacy_ids:
+                history_ids = set((await self.session.scalars(select(CardItemRelation.card_id).where(
+                    CardItemRelation.card_id.in_(legacy_ids), CardItemRelation.user_id == log.user_id,
+                ).with_for_update())).all())
+                card_ids.extend(sorted(legacy_ids - history_ids - {card.id}))
+
+        await self._upsert_bindings(log.user_id, [
+            (log.item_id, {"card_id": card_id, "source": "own", "dock_record_id": 0})
+            for card_id in card_ids
+        ])
 
     async def delete_relations_by_card_id(self, card_id: int, user_id: int) -> int:
         """所有者确认删除卡券后软删除所有关联，包含分销商关联。"""

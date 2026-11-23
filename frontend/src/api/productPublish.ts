@@ -117,6 +117,7 @@ export interface PublishSkuRow {
 export interface ProductMaterial {
   id: number
   user_id: number
+  delivery_card_id?: number | null
   username?: string  // 管理员场景返回
   title: string
   description: string
@@ -217,6 +218,7 @@ export interface AutoRelistEventPage {
 }
 
 export interface MaterialCreateParams {
+  delivery_card_id?: number | null
   title: string
   description: string
   price: number
@@ -268,7 +270,15 @@ export interface MaterialPriceModeOption {
   label: string
 }
 
-export interface PublishLog {
+export type CardBindStatus = 'not_requested' | 'pending' | 'bound' | 'failed' | 'skipped'
+
+export interface PublishCardBinding {
+  delivery_card_id?: number | null
+  card_bind_status?: CardBindStatus
+  card_bind_error?: string | null
+}
+
+export interface PublishLog extends PublishCardBinding {
   id: number
   user_id: number
   username?: string  // 管理员场景返回
@@ -329,7 +339,7 @@ export interface BatchStatusResponse {
   }
 }
 
-export interface PublishSingleResponseData {
+export interface PublishSingleResponseData extends PublishCardBinding {
   item_url?: string | null
   item_id?: string | null
   log_id?: number
@@ -382,6 +392,12 @@ export const recommendPlatformCategory = (params: {
 /** 创建素材 */
 export const createMaterial = (params: MaterialCreateParams): Promise<ApiResponse> =>
   post(`${PREFIX}/materials`, params)
+
+export const getMaterialDeliveryCardOptions = () =>
+  get<ApiResponse<Array<{ id: number; name: string }>>>(`${PREFIX}/delivery-card-options`)
+
+export const retryPublishCardBinding = (logId: number) =>
+  post<ApiResponse<PublishCardBinding>>(`${PREFIX}/logs/${logId}/retry-card-binding`)
 
 /** 分页查询素材列表 */
 export const getMaterials = (
@@ -486,6 +502,7 @@ export const getPublishAccountCapability = (
 /** 单品发布（同步调用闲鱼发布接口） */
 export const publishSingle = (params: {
   account_id: string
+  material_id?: number
   title: string
   description: string
   price: number

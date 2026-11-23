@@ -16,6 +16,7 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
 from loguru import logger
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
@@ -27,8 +28,10 @@ from app.services.publish_batch_status_service import PublishBatchStatusService
 from app.services.publish_execution_service import PublishExecutorService, PublishLogService
 from app.services.auto_relist_rule_service import AutoRelistRuleService
 from app.services.auto_relist_serializers import serialize_auto_relist_event, serialize_auto_relist_rule
+from common.models.card import Card
 from common.models.user import User, UserRole
 from common.schemas.common import ApiResponse
+from common.services.publish_card_binding import bind_logged_card
 from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
 from common.utils.local_video_upload import VideoUploadError, save_uploaded_video
 from app.core.paths import get_upload_path
@@ -108,6 +111,7 @@ class PublishSkuRowRequest(BaseModel):
 class MaterialCreateRequest(BaseModel):
     """创建素材请求"""
     title: str = Field(..., min_length=1, max_length=200, description="商品标题")
+    delivery_card_id: int | None = Field(None, gt=0)
     description: str = Field(..., min_length=1, max_length=1500, description="商品描述")
     price: Optional[float] = Field(None, gt=0, description="固定价格或兼容价格")
     price_mode: str = Field("fixed", pattern="^(fixed|random)$", description="价格模式")
@@ -150,6 +154,7 @@ class MaterialCreateRequest(BaseModel):
 class MaterialUpdateRequest(BaseModel):
     """更新素材请求（所有字段均可选）"""
     title: Optional[str] = Field(None, max_length=200)
+    delivery_card_id: int | None = Field(None, gt=0)
     description: Optional[str] = Field(None, max_length=1500)
     price: Optional[float] = Field(None, gt=0)
     price_mode: Optional[str] = Field(None, pattern="^(fixed|random)$")
@@ -193,6 +198,7 @@ class MaterialUpdateRequest(BaseModel):
 class PublishSingleRequest(BaseModel):
     """单品发布请求"""
     account_id: str = Field(..., description="闲鱼账号ID（cookie_id）")
+    material_id: int | None = Field(None, gt=0, description="来源素材 ID，用于继承预绑卡券")
     title: str = Field(..., min_length=1, max_length=200)
     description: str = Field(..., min_length=1, max_length=1500)
     price: float = Field(..., gt=0)
@@ -663,6 +669,19 @@ async def mark_auto_relist_event_failed(
     )
 
 
+@router.get("/delivery-card-options", response_model=ApiResponse)
+async def delivery_card_options(
+    current_user: User = Depends(get_current_active_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse:
+    rows = (await session.execute(
+        select(Card.id, Card.name)
+        .where(Card.user_id == current_user.id, Card.enabled.is_(True), Card.is_deleted.is_(False))
+        .order_by(Card.name, Card.id)
+    )).all()
+    return ApiResponse(success=True, data=[{"id": card_id, "name": name} for card_id, name in rows])
+
+
 @router.get("/materials/{material_id}", response_model=ApiResponse)
 async def get_material(
     material_id: int,
@@ -688,7 +707,8 @@ async def update_material(
 ) -> Dict[str, Any]:
     """更新素材信息（管理员可修改任意素材）"""
     svc = ProductMaterialService(session)
-    query_user_id = None if _is_admin(current_user) else current_user.id
+    can_edit_all = _is_admin(current_user) and "delivery_card_id" not in req.model_fields_set
+    query_user_id = None if can_edit_all else current_user.id
     try:
         updated = await svc.update(
             material_id,
@@ -728,11 +748,20 @@ async def publish_single(
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """单品发布（同步调用闲鱼卖家工作台接口并返回结果）。"""
+    item_data = req.model_dump(exclude={"material_id"})
+    delivery_card_id = None
+    if req.material_id is not None:
+        material = await ProductMaterialService(session).get(req.material_id, current_user.id)
+        if material is None:
+            return ApiResponse(success=False, message="来源素材不存在或不属于当前用户")
+        item_data["id"] = material.id
+        delivery_card_id = material.delivery_card_id
     svc = PublishExecutorService(session)
     result = await svc.publish_single(
         user_id=current_user.id,
         account_id=req.account_id,
-        item_data=req.model_dump(),
+        item_data=item_data,
+        delivery_card_id=delivery_card_id,
     )
     return ApiResponse(
         success=result.get("success", False),
@@ -745,6 +774,9 @@ async def publish_single(
             "sync_message": result.get("sync_message"),
             "sync_total_count": result.get("sync_total_count"),
             "sync_saved_count": result.get("sync_saved_count"),
+            "delivery_card_id": result.get("delivery_card_id"),
+            "card_bind_status": result.get("card_bind_status", "not_requested"),
+            "card_bind_error": result.get("card_bind_error"),
         },
     )
 
@@ -921,6 +953,22 @@ async def get_batch_status(
 
 
 # ==================== 发布日志接口 ====================
+
+@router.post("/logs/{log_id}/retry-card-binding", response_model=ApiResponse)
+async def retry_card_binding(
+    log_id: int,
+    current_user: User = Depends(get_current_active_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse:
+    try:
+        result = await bind_logged_card(session, log_id, current_user.id)
+    except ValueError as exc:
+        return ApiResponse(success=False, message=str(exc))
+    if result is None:
+        return ApiResponse(success=False, message="发布日志不存在或无权重试")
+    bound = result["card_bind_status"] == "bound"
+    return ApiResponse(success=bound, message="卡券已绑定" if bound else result["card_bind_error"], data=result)
+
 
 @router.get("/logs", response_model=ApiResponse)
 async def list_publish_logs(

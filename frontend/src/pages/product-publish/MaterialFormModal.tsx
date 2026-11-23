@@ -5,8 +5,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Loader2, Trash2, Upload, X } from 'lucide-react'
 import { useUIStore } from '@/store/uiStore'
+import { useAuthStore } from '@/store/authStore'
 import {
   createMaterial,
+  getMaterialDeliveryCardOptions,
   getMaterialPriceModes,
   type MaterialCreateParams,
   type MaterialPriceModeOption,
@@ -181,6 +183,11 @@ function toMaterialPayload(form: MaterialFormState): MaterialCreateParams {
 
 export function MaterialFormModal({ initial, onClose, onSaved }: Props) {
   const { addToast } = useUIStore()
+  const currentUserId = useAuthStore((state) => state.user?.user_id)
+  const canEditCard = !initial || initial.user_id === currentUserId
+  const [deliveryCardId, setDeliveryCardId] = useState<number | null>(initial?.delivery_card_id ?? null)
+  const [cardOptions, setCardOptions] = useState<Array<{ id: number; name: string }>>([])
+  const [cardOptionsError, setCardOptionsError] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [form, setForm] = useState<MaterialFormState>(() => initialForm(initial))
   // 编辑已有素材时，不能因弹窗初始化的推荐请求清空已保存的平台属性。
@@ -191,6 +198,19 @@ export function MaterialFormModal({ initial, onClose, onSaved }: Props) {
   const [priceModeLoading, setPriceModeLoading] = useState(true)
   const [priceModeError, setPriceModeError] = useState('')
   const [priceModeRetryToken, setPriceModeRetryToken] = useState(0)
+
+  useEffect(() => {
+    if (!canEditCard) return
+    let active = true
+    getMaterialDeliveryCardOptions().then((response) => {
+      if (!active) return
+      if (response.success) setCardOptions(response.data ?? [])
+      else setCardOptionsError(response.message || '无法加载卡券')
+    }).catch(() => {
+      if (active) setCardOptionsError('无法加载卡券')
+    })
+    return () => { active = false }
+  }, [canEditCard])
 
   useEffect(() => {
     let active = true
@@ -332,6 +352,9 @@ export function MaterialFormModal({ initial, onClose, onSaved }: Props) {
       if (minPrice > maxPrice) return addToast({ type: 'warning', message: '随机价格最小值不能大于最大值' })
     }
     const payload = toMaterialPayload(form)
+    if (canEditCard && deliveryCardId !== (initial?.delivery_card_id ?? null)) {
+      payload.delivery_card_id = deliveryCardId
+    }
     if (!payload.price || payload.price <= 0) return addToast({ type: 'warning', message: '请填写有效价格' })
     setSaving(true)
     try {
@@ -385,6 +408,20 @@ export function MaterialFormModal({ initial, onClose, onSaved }: Props) {
             }}
           />
 
+          {canEditCard && (
+            <div className="input-group">
+              <label className="input-label" htmlFor="material-delivery-card">预绑卡券</label>
+              <select id="material-delivery-card" className="input-ios" value={deliveryCardId ?? ''}
+                onChange={(event) => setDeliveryCardId(event.target.value ? Number(event.target.value) : null)}>
+                <option value="">不预绑卡券</option>
+                {deliveryCardId !== null && !cardOptions.some((card) => card.id === deliveryCardId) && (
+                  <option value={deliveryCardId}>原卡券 #{deliveryCardId}（当前不可选）</option>
+                )}
+                {cardOptions.map((card) => <option key={card.id} value={card.id}>{card.name} #{card.id}</option>)}
+              </select>
+              <p className="text-xs text-slate-500">{cardOptionsError || '仅用于此素材之后发布的新商品。'}</p>
+            </div>
+          )}
           <div className="input-group"><label className="input-label">备注（内部使用，不公开）</label><input className="input-ios" maxLength={500} placeholder="选填" value={form.remark} onChange={(event) => setForm((current) => ({ ...current, remark: event.target.value }))} /></div>
         </div>
         <div className="modal-footer flex-shrink-0"><button type="button" className="btn-ios-secondary" onClick={onClose} disabled={saving}>取消</button><button type="button" className="btn-ios-primary" onClick={handleSave} disabled={saving || uploading}>{saving && <Loader2 className="w-4 h-4 animate-spin" />}{initial ? '保存修改' : '创建素材'}</button></div>
