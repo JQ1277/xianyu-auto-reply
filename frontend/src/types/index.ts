@@ -14,6 +14,8 @@ export interface User {
   account_limit?: number | null
   balance?: string | null
   expire_at?: string | null
+  created_at?: string | null
+  last_login_at?: string | null
 }
 
 export interface LoginRequest {
@@ -220,7 +222,7 @@ export interface NotificationChannel {
 
 // 消息通知相关类型 - 匹配后端接口
 // 后端返回格式: { cookie_id: [ { id, channel_id, enabled, channel_name, ... } ] }
-export type NotifyType = 'chat' | 'delivery' | 'account'
+export type NotifyType = 'chat' | 'delivery' | 'account' | 'monitor'
 
 export interface MessageNotification {
   id: number
