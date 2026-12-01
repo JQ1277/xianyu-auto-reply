@@ -1,3 +1,5 @@
+"""查询自动回复与发货日志，并为网页序列化发送结果。"""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -7,11 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.auto_reply_stats_service import AutoReplyStatsService
 from common.models.auto_reply_message_log import XYAutoReplyMessageLog
-
-
-from common.utils.time_utils import safe_isoformat
 from common.utils.date_filters import date_filter_bounds
-
+from common.utils.rate_limit_message import normalize_rate_limit_message
+from common.utils.time_utils import safe_isoformat
 
 class AutoReplyLogService:
     def __init__(self, session: AsyncSession):
@@ -47,15 +47,18 @@ class AutoReplyLogService:
             "ai_provider_name": row["ai_provider_name"],
             "reply_text": row["reply_text"],
             "reply_image_url": row["reply_image_url"],
-            "error_message": row["error_message"],
+            "error_message": normalize_rate_limit_message(row["error_message"]),
             "send_status": row["send_status"],
-            "send_fail_reason": row["send_fail_reason"],
+            "send_fail_reason": normalize_rate_limit_message(row["send_fail_reason"]),
+            "ai_pre_reply_text": row["ai_pre_reply_text"],
+            "ai_pre_reply_status": row["ai_pre_reply_status"],
+            "ai_pre_reply_message": normalize_rate_limit_message(row["ai_pre_reply_message"], row["ai_pre_reply_code"]),
             "created_at": safe_isoformat(row["created_at"]),
             "updated_at": safe_isoformat(row["updated_at"]),
         }
 
     @staticmethod
-    def _build_auto_delivery_conditions(
+    def _build_log_scope_conditions(
         *,
         owner_id: int | None = None,
         account_id: str | None = None,
@@ -63,11 +66,8 @@ class AutoReplyLogService:
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ) -> list:
-        """构建自动发货明细查询条件（reply_strategy == 'auto_delivery'）
-
-        与自动回复不同：成功/失败均展示，不限制 process_status。
-        """
-        conditions = [XYAutoReplyMessageLog.reply_strategy == "auto_delivery"]
+        """构建发货与前置确认共用的权限、账号、商品和时间条件。"""
+        conditions = []
         if owner_id is not None:
             conditions.append(XYAutoReplyMessageLog.owner_id == owner_id)
         if account_id and account_id.strip():
@@ -99,6 +99,7 @@ class AutoReplyLogService:
         matched_rule_type: str | None = None,
         send_status: str | None = None,
         message_type: str = "auto_reply",
+        ai_pre_reply_only: bool = False,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict], int]:
@@ -106,17 +107,22 @@ class AutoReplyLogService:
         if start_time is not None and end_time is not None and start_time >= end_time:
             raise ValueError("开始日期不能大于结束日期")
 
-        if message_type == "auto_delivery":
-            # 自动发货明细：reply_strategy == 'auto_delivery'，成功/失败都展示
-            branch_conditions = [
-                self._build_auto_delivery_conditions(
-                    owner_id=owner_id,
-                    account_id=account_id,
-                    item_id=item_id,
-                    start_time=start_time,
-                    end_time=end_time,
-                )
-            ]
+        pre_reply_status = XYAutoReplyMessageLog.context_snapshot[("ai_pre_reply", "status")].as_string()
+        status_field = XYAutoReplyMessageLog.send_status
+        if message_type == "auto_delivery" or ai_pre_reply_only:
+            conditions = self._build_log_scope_conditions(
+                owner_id=owner_id,
+                account_id=account_id,
+                item_id=item_id,
+                start_time=start_time,
+                end_time=end_time,
+            )
+            if message_type == "auto_delivery":
+                conditions.append(XYAutoReplyMessageLog.reply_strategy == "auto_delivery")
+            else:
+                status_field = pre_reply_status
+                conditions.append(pre_reply_status.in_(("success", "failed", "timeout", "unknown")))
+            branch_conditions = [conditions]
         else:
             branch_conditions = AutoReplyStatsService.build_success_reply_branch_conditions(
                 owner_id=owner_id,
@@ -139,10 +145,10 @@ class AutoReplyLogService:
                     for conds in branch_conditions
                 ]
 
-        # 追加发送状态筛选条件（自动回复、自动发货均支持）
+        # 前置确认模式按确认回执筛选，其余模式按原消息的发送结果筛选。
         if send_status and send_status.strip():
             branch_conditions = [
-                [*conds, XYAutoReplyMessageLog.send_status == send_status.strip()]
+                [*conds, status_field == send_status.strip()]
                 for conds in branch_conditions
             ]
 
@@ -207,6 +213,10 @@ class AutoReplyLogService:
                 XYAutoReplyMessageLog.error_message.label("error_message"),
                 XYAutoReplyMessageLog.send_status.label("send_status"),
                 XYAutoReplyMessageLog.send_fail_reason.label("send_fail_reason"),
+                XYAutoReplyMessageLog.context_snapshot[("ai_pre_reply", "text")].as_string().label("ai_pre_reply_text"),
+                pre_reply_status.label("ai_pre_reply_status"),
+                XYAutoReplyMessageLog.context_snapshot[("ai_pre_reply", "message")].as_string().label("ai_pre_reply_message"),
+                XYAutoReplyMessageLog.context_snapshot[("ai_pre_reply", "code")].as_string().label("ai_pre_reply_code"),
                 XYAutoReplyMessageLog.created_at.label("created_at"),
                 XYAutoReplyMessageLog.updated_at.label("updated_at"),
             )

@@ -4,6 +4,13 @@
 
 主系统负责账号管理、消息收发、自动回复、自动发货、商品发布与后台管理；`promotion` 子项目负责返佣账号、选品规则、素材库、发布规则、删除规则和相关修复任务。
 
+## 演示网站，注册即可直接使用
+
+
+[https://xy.zhinianboke.com/](https://xy.zhinianboke.com/)
+
+
+
 ## 🔴 说明
 
 > **🔴 诚邀各位开发者提交pr，完善系统**
@@ -37,7 +44,7 @@
 | --- | --- |
 | 多账号管理 | 闲鱼多账号登录、状态管理、Cookie 维护与续期 |
 | 自动回复 | 文本、图片、API 关键词、默认回复及商品专属回复 |
-| AI 回复 | 大模型上下文对话与智能回复 |
+| AI 回复 | 大模型上下文对话、智能回复及可选的生成前确认消息 |
 | 在线聊天 | 会话管理、消息收发与聊天记录 |
 | 自动发货 | 卡券与虚拟商品发货、自动补发及发货记录 |
 | 商品发布 | 素材库、地址库、AI 上架、单品与批量发布、定时发布及自动续售 |
@@ -47,7 +54,7 @@
 | 通知管理 | 多渠道消息、发货、账号状态及上新监控通知 |
 | 安全设置 | 注册与登录限流、账号锁定、邮箱后缀及 IP 限制 |
 | 定时任务 | 系统任务间隔配置、启停、手动执行及安全频率检查 |
-| 日志查询 | 注册、登录、邮件、安全、回复、发货、发布与风控日志 |
+| 日志查询 | 注册、登录、邮件、安全、回复、发货、发布与风控日志（安全日志自动保留最近 20 天） |
 | 系统管理 | 系统设置、公告、反馈、广告管理与支付充值 |
 | 远程接口 | Token 远程获取、账号查询、Cookie 同步、商品发布、订单及消息日志查询 |
 
@@ -130,6 +137,10 @@ bash build.sh rebuild
 | `bash build.sh logs` | 查看日志 |
 | `bash build.sh status` | 查看状态 |
 
+### 极验配置（可选）
+
+极验接入参数见 [环境变量示例](backend-web/.env.example)。Docker 在原部署目录的 `.env` 配置，远程数据库部署使用 `.env.remote`。源码和桌面启动器使用 `backend-web/.env`，返佣子系统使用 `promotion/backend/.env`。未配置的项沿用原默认值。修改后重新创建 Docker 应用容器，或重启对应的源码服务。
+
 ### 直接运行源码
 
 准备 Python 3.11+、Node.js 18+、MySQL 8 和 Redis，克隆仓库。以下命令以 Linux / macOS 为例。
@@ -141,16 +152,18 @@ bash build.sh rebuild
    python -m venv .venv
    source .venv/bin/activate
    python -m pip install -e .
-   python -m playwright install chromium
    ```
 
-   Windows 激活命令为 `.venv\Scripts\activate.bat`（CMD）或 `.\.venv\Scripts\Activate.ps1`（PowerShell）。Linux 缺少浏览器系统依赖时，使用 `python -m playwright install --with-deps chromium`。
+   Windows 激活命令为 `.venv\Scripts\activate.bat`（CMD）或 `.\.venv\Scripts\Activate.ps1`（PowerShell）。
 
-   Backend-Web 与 WebSocket 还需安装 Patchright 浏览器：
+   在 WebSocket 的虚拟环境中安装浏览器：
 
    ```bash
+   python -m playwright install chromium
    python -m patchright install chromium
    ```
+
+   Linux 缺少浏览器系统依赖时，使用 `python -m playwright install --with-deps chromium`。
 
 3. 在各服务终端执行 `python main.py`，先启动 Backend-Web 并等待数据库初始化成功，再启动 WebSocket 和 Scheduler。
 4. 在仓库根目录打开另一个终端启动网页：
@@ -163,7 +176,9 @@ bash build.sh rebuild
 
    默认访问 `http://127.0.0.1:9000`；后端地址不同则在 `frontend/.env.local` 配置 `VITE_BACKEND_SERVICE_URL`。
 
-更新直接运行的源码时，在仓库根目录执行 `git pull --ff-only`；分别在三个后端的虚拟环境中重新执行依赖和浏览器安装命令，在前端目录执行 `npm ci`，再重启四个进程。有本地修改时先保存或合并修改，保留已有 `.env`。
+更新直接运行的源码时，在仓库根目录执行 `git pull --ff-only`。在三个后端的虚拟环境中重新安装 Python 依赖，在 WebSocket 的虚拟环境中重新执行浏览器安装命令。然后在前端目录执行 `npm ci`，再重启四个进程。有本地修改时先保存或合并修改，保留已有 `.env`。
+
+商品搜索和数据罗盘采集通过内部 HTTP 调用 WebSocket，更新时将 Backend-Web 和 WebSocket 升级到同一版本。
 
 ### Docker 访问配置
 

@@ -13,8 +13,11 @@ browser_data
 *.md
 deploy.sh
 update.sh
-.env
+**/.env
 .env.*
+**/.env.local
+**/.env.*.local
+**/.env.remote
 docker-compose.yml
 xianyu_auto_reply
 migration
