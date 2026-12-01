@@ -1,10 +1,7 @@
-import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Activity, Calendar, MessageSquare, RefreshCw, Shield, ShoppingCart, Users, Package, Clock, DollarSign } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { OrderAmountChart } from '@/components/common/OrderAmountChart'
-import { PublicAdvertisements } from '@/components/common/PublicAdvertisements'
-import { usePublicAdvertisements } from '@/components/common/usePublicAdvertisements'
 import { useDashboardStats } from './useDashboardStats'
 
 export function Dashboard() {
@@ -17,14 +14,6 @@ export function Dashboard() {
 
 function DashboardContent({ userId, token, isAdmin }: { userId: number; token: string; isAdmin: boolean }) {
   const { stats, adminStats, todayStats, trend, loading, blocked, checking, refresh } = useDashboardStats(userId, token, isAdmin)
-  const advertisements = usePublicAdvertisements()
-  const { loadAds } = advertisements
-  useEffect(() => { void loadAds() }, [loadAds])
-
-  const refreshDashboard = () => {
-    refresh()
-    void loadAds()
-  }
 
   const statCards = [
     {
@@ -109,7 +98,7 @@ function DashboardContent({ userId, token, isAdmin }: { userId: number; token: s
           <h1 className="page-title">仪表盘</h1>
           <p className="page-description">系统概览和统计信息</p>
         </div>
-        <button onClick={refreshDashboard} disabled={checking} className="btn-ios-secondary">
+        <button onClick={() => refresh()} disabled={checking} className="btn-ios-secondary">
           <RefreshCw className="w-4 h-4" />
           <span className="hidden sm:inline">刷新数据</span>
           <span className="sm:hidden">刷新</span>
@@ -146,8 +135,6 @@ function DashboardContent({ userId, token, isAdmin }: { userId: number; token: s
           })
         )}
       </div>
-
-      <PublicAdvertisements placement="dashboard" {...advertisements} />
 
       {/* Admin Stats - 管理员专属 */}
       {isAdmin && !blocked && (
