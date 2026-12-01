@@ -16,10 +16,13 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  usePlotArea,
+  useXAxisInverseDataSnapScale,
 } from 'recharts'
 import { TrendingUp, RefreshCw } from 'lucide-react'
 import { getOrderAmountTrend, type OrderTrendItem } from '@/api/accounts'
 import { useUIStore } from '@/store/uiStore'
+import { OrderTrendDetailsDialog } from './OrderTrendDetailsDialog'
 
 /** 自定义Tooltip组件 */
 function ChartTooltip({ active, payload, label }: {
@@ -43,10 +46,32 @@ function ChartTooltip({ active, payload, label }: {
   )
 }
 
+function OrderTrendClickArea({ onSelectDate }: { onSelectDate: (date: string) => void }) {
+  const plot = usePlotArea()
+  const findDate = useXAxisInverseDataSnapScale()
+  if (!plot || !findDate || plot.width <= 0) return null
+
+  return (
+    <rect
+      {...plot}
+      fill="transparent"
+      className="cursor-pointer"
+      aria-hidden="true"
+      onClick={event => {
+        const bounds = event.currentTarget.getBoundingClientRect()
+        const chartX = plot.x + (event.clientX - bounds.left) * plot.width / bounds.width
+        const date = findDate(chartX)
+        if (typeof date === 'string') onSelectDate(date)
+      }}
+    />
+  )
+}
+
 export function OrderAmountChart() {
   const { addToast } = useUIStore()
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<OrderTrendItem[]>([])
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
 
   /** 加载趋势数据 */
   const loadTrend = async () => {
@@ -116,6 +141,21 @@ export function OrderAmountChart() {
           <span>峰值 <b className="text-rose-600 dark:text-rose-400">¥{maxAmount.toFixed(2)}</b></span>
         </div>
 
+        {!loading && data.length > 0 && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500 dark:text-slate-400">点击曲线查看当天订单</p>
+            <select
+              aria-label="选择日期并查看订单"
+              value=""
+              onChange={event => setSelectedDate(event.target.value || null)}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <option value="" disabled>按日期查看订单</option>
+              {data.map(day => <option key={day.order_date} value={day.order_date}>{day.order_date}</option>)}
+            </select>
+          </div>
+        )}
+
         {loading ? (
           <div className="flex items-center justify-center h-56 sm:h-64">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
@@ -137,7 +177,8 @@ export function OrderAmountChart() {
                   vertical={false}
                 />
                 <XAxis
-                  dataKey="date"
+                  dataKey="order_date"
+                  tickFormatter={(date: string) => date.slice(5)}
                   tick={{ fontSize: 11 }}
                   stroke="currentColor"
                   className="text-slate-400 dark:text-slate-500"
@@ -163,11 +204,15 @@ export function OrderAmountChart() {
                   dot={false}
                   activeDot={{ r: 5, fill: '#3b82f6', stroke: '#fff', strokeWidth: 2 }}
                 />
+                <OrderTrendClickArea onSelectDate={setSelectedDate} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         )}
       </div>
+      {selectedDate && (
+        <OrderTrendDetailsDialog key={selectedDate} orderDate={selectedDate} onClose={() => setSelectedDate(null)} />
+      )}
     </div>
   )
 }

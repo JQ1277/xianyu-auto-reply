@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, UploadFile, File, Form, status
 from sqlalchemy import func, select, text
 
@@ -962,6 +964,22 @@ async def get_order_amount_trend(
     trend_data = await DashboardStatsService(session).get_order_amount_trend(owner_id=owner_id, days=30)
 
     return ApiResponse(success=True, message="获取订单金额趋势成功", data={"trend": trend_data})
+
+
+@router.get("/stats/order-trend/orders", response_model=ApiResponse)
+async def get_order_trend_details(
+    order_date: date,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(deps.get_current_active_user),
+    session = Depends(deps.get_db_session),
+) -> ApiResponse:
+    """获取某日纳入订单金额趋势的订单。"""
+    owner_id, _ = resolve_owner_scope(current_user)
+    details = await DashboardStatsService(session).get_order_trend_details(
+        owner_id=owner_id, order_date=order_date, page=page, page_size=page_size,
+    )
+    return ApiResponse(success=True, message="获取营收订单成功", data=details)
 
 
 @router.post("/export")

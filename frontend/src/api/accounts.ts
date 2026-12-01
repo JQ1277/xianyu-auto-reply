@@ -758,20 +758,46 @@ export const getAccountStats = async (): Promise<AccountStats> => {
   return response.data
 }
 
-// 14天订单金额趋势数据项
+// 近30天订单金额趋势数据项
 export interface OrderTrendItem {
   date: string
+  order_date: string
   amount: number
   count: number
 }
 
-// 获取近14天订单金额趋势
+// 获取近30天订单金额趋势
 export const getOrderAmountTrend = async (): Promise<OrderTrendItem[]> => {
   const response = await get<ApiResponse<{ trend: OrderTrendItem[] }>>(`${COOKIE_PREFIX}/stats/order-trend`)
   if (!response.success || !response.data) {
     throw new Error(response.message || '获取订单金额趋势失败')
   }
   return response.data.trend
+}
+
+export interface OrderTrendDetails {
+  amount: number
+  count: number
+  page: number
+  orders: Array<{
+    id: string
+    order_no: string
+    account: string | null
+    status: string
+    placed_at: string
+    amount: number | null
+  }>
+}
+
+export const getOrderTrendDetails = async (orderDate: string, page: number, pageSize: number, signal?: AbortSignal): Promise<OrderTrendDetails> => {
+  const response = await get<ApiResponse<OrderTrendDetails>>(`${COOKIE_PREFIX}/stats/order-trend/orders`, {
+    params: { order_date: orderDate, page, page_size: pageSize },
+    signal,
+  })
+  if (!response.success || !response.data) {
+    throw new Error(response.message || '获取营收订单失败')
+  }
+  return response.data
 }
 
 // 导出账号数据为Excel

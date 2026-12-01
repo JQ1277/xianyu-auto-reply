@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +29,7 @@ from common.models.xy_keyword_rule import XYKeywordRule
 from common.models.xy_order import XYOrder
 from common.services.account_limit_service import AccountLimitService
 from common.db.query_conditions import not_deleted
+from common.utils.time_utils import safe_isoformat
 
 logger = logging.getLogger(__name__)
 
@@ -72,13 +73,6 @@ class DashboardStatsService:
             XYAccount.status == "",
             XYAccount.status.notin_(cls.INACTIVE_ACCOUNT_STATUSES),
         )
-
-    @classmethod
-    def _merge_trend_rows(cls, rows, amount_map: dict[str, float], count_map: dict[str, int]) -> None:
-        for row in rows:
-            date_str = row.order_date.strftime("%m-%d") if hasattr(row.order_date, "strftime") else str(row.order_date)
-            amount_map[date_str] = round(amount_map.get(date_str, 0) + float(row.daily_amount or 0), 2)
-            count_map[date_str] = count_map.get(date_str, 0) + int(row.daily_count or 0)
 
     @classmethod
     def _merge_order_summary_row(cls, summary: dict[str, int | float], row) -> None:
@@ -381,44 +375,86 @@ class DashboardStatsService:
             "today_agent_orders": int(today_stats["today_agent_orders"]),
         }
 
-    async def get_order_amount_trend(self, *, owner_id: int | None, days: int = 30) -> list[dict[str, int | float | str]]:
-        """获取近N天订单金额趋势。"""
-        start_date = self._build_today_start() - timedelta(days=days - 1)
-
+    @classmethod
+    def _order_trend_conditions(cls, owner_id: int | None, first_day: date, last_day: date):
         # 只按真实下单时间(placed_at)统计趋势，不对 created_at 做回退，
         # 避免同步历史订单时 created_at=今天被误算到今日曲线
+        conditions = [
+            XYOrder.placed_at.between(
+                datetime.combine(first_day, datetime.min.time()),
+                datetime.combine(last_day, datetime.max.time()),
+            ),
+            XYOrder.status.notin_(cls.CLOSED_ORDER_STATUSES),
+        ]
+        if owner_id is not None:
+            conditions.append(XYOrder.owner_id == owner_id)
+        return conditions
+
+    async def get_order_amount_trend(self, *, owner_id: int | None, days: int = 30) -> list[dict[str, int | float | str]]:
+        """获取近N天订单金额趋势。"""
+        today = self._build_today_start().date()
+        first_day = today - timedelta(days=days - 1)
+        order_date = func.date(XYOrder.placed_at)
         placed_stmt = (
             select(
-                func.date(XYOrder.placed_at).label("order_date"),
+                order_date.label("order_date"),
                 func.coalesce(func.sum(XYOrder.amount), 0).label("daily_amount"),
                 func.count().label("daily_count"),
             )
-            .select_from(XYOrder)
-            .where(
-                XYOrder.placed_at >= start_date,
-                XYOrder.status.notin_(self.CLOSED_ORDER_STATUSES),
-            )
-            .group_by(func.date(XYOrder.placed_at))
-            .order_by(func.date(XYOrder.placed_at))
+            .where(*self._order_trend_conditions(owner_id, first_day, today))
+            .group_by(order_date)
         )
-        if owner_id is not None:
-            placed_stmt = placed_stmt.where(XYOrder.owner_id == owner_id)
-
         placed_rows = (await self.session.execute(placed_stmt)).all()
-
-        amount_map: dict[str, float] = {}
-        count_map: dict[str, int] = {}
-        self._merge_trend_rows(placed_rows, amount_map, count_map)
+        rows_by_date = {str(row.order_date): row for row in placed_rows}
 
         trend_data: list[dict[str, int | float | str]] = []
         for index in range(days):
-            current_day = start_date + timedelta(days=index)
-            date_key = current_day.strftime("%m-%d")
+            current_day = first_day + timedelta(days=index)
+            full_date = current_day.isoformat()
+            row = rows_by_date.get(full_date)
             trend_data.append(
                 {
-                    "date": date_key,
-                    "amount": round(amount_map.get(date_key, 0), 2),
-                    "count": count_map.get(date_key, 0),
+                    "date": current_day.strftime("%m-%d"),
+                    "order_date": full_date,
+                    "amount": round(float(row.daily_amount), 2) if row else 0,
+                    "count": int(row.daily_count) if row else 0,
                 }
             )
         return trend_data
+
+    async def get_order_trend_details(
+        self, *, owner_id: int | None, order_date: date, page: int, page_size: int,
+    ) -> dict:
+        """分页返回参与某日趋势统计的订单及当天合计。"""
+        conditions = self._order_trend_conditions(owner_id, order_date, order_date)
+        totals_stmt = select(func.count(), func.coalesce(func.sum(XYOrder.amount), 0)).where(*conditions)
+        count, amount = (await self.session.execute(totals_stmt)).one()
+        page = min(page, max(1, (count + page_size - 1) // page_size))
+
+        orders_stmt = (
+            select(
+                XYOrder.id, XYOrder.order_no, XYOrder.account_id, XYOrder.account_name,
+                XYOrder.status, XYOrder.placed_at, XYOrder.amount,
+            )
+            .where(*conditions)
+            .order_by(XYOrder.placed_at.desc(), XYOrder.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        orders = (await self.session.execute(orders_stmt)).all()
+        return {
+            "count": int(count),
+            "amount": round(float(amount), 2),
+            "page": page,
+            "orders": [
+                {
+                    "id": str(order.id),
+                    "order_no": order.order_no,
+                    "account": order.account_name or order.account_id,
+                    "status": order.status,
+                    "placed_at": safe_isoformat(order.placed_at),
+                    "amount": float(order.amount) if order.amount is not None else None,
+                }
+                for order in orders
+            ],
+        }
