@@ -19,9 +19,10 @@ import {
   usePlotArea,
   useXAxisInverseDataSnapScale,
 } from 'recharts'
-import { TrendingUp, RefreshCw } from 'lucide-react'
+import { Loader2, TrendingUp } from 'lucide-react'
 import type { OrderTrendItem } from '@/api/accounts'
 import { OrderTrendDetailsDialog } from './OrderTrendDetailsDialog'
+import { RefreshButton } from './RefreshButton'
 
 /** 自定义Tooltip组件 */
 function ChartTooltip({ active, payload, label }: {
@@ -78,15 +79,15 @@ export function OrderAmountChart({ data, loading, onRefresh }: {
   const maxAmount = data ? `¥${Math.max(...data.map(day => day.amount), 0).toFixed(2)}` : '-'
 
   return (
-    <div className="vben-card">
-      <div className="vben-card-header flex items-center justify-between">
+    <div className="vben-card" aria-busy={loading}>
+      <div className="vben-card-header flex-wrap gap-2">
         <h2 className="vben-card-title flex items-center gap-2">
-          <TrendingUp className="w-4 h-4" />
+          <TrendingUp className="w-4 h-4 shrink-0" />
           近30天订单金额趋势
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
           {/* 汇总指标 */}
-          <div className="hidden sm:flex items-center gap-4 text-sm">
+          <div className="hidden sm:flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             <div className="text-slate-500 dark:text-slate-400">
               累计金额
               <span className="ml-1 font-semibold text-blue-600 dark:text-blue-400">
@@ -106,14 +107,7 @@ export function OrderAmountChart({ data, loading, onRefresh }: {
               </span>
             </div>
           </div>
-          <button
-            onClick={onRefresh}
-            disabled={loading}
-            className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-            title="刷新"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-400 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          <RefreshButton label="刷新订单趋势" loading={loading} onRefresh={onRefresh} />
         </div>
       </div>
       <div className="vben-card-body">
@@ -139,12 +133,8 @@ export function OrderAmountChart({ data, loading, onRefresh }: {
           </div>
         )}
 
-        {loading ? (
-          <div className="flex items-center justify-center h-56 sm:h-64">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
-          </div>
-        ) : data ? (
-          <div className="h-56 sm:h-64">
+        <div className="relative h-56 sm:h-64">
+          {data ? (
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
                 <defs>
@@ -190,12 +180,18 @@ export function OrderAmountChart({ data, loading, onRefresh }: {
                 <OrderTrendClickArea onSelectDate={setSelectedDate} />
               </AreaChart>
             </ResponsiveContainer>
-          </div>
-        ) : (
-          <div className="flex items-center justify-center h-56 sm:h-64 text-sm text-slate-500 dark:text-slate-400">
-            订单金额趋势暂不可用
-          </div>
-        )}
+          ) : !loading && (
+            <div className="flex h-full items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+              订单金额趋势暂不可用
+            </div>
+          )}
+          {loading && (
+            <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-white/70 text-sm text-slate-600 dark:bg-slate-900/70 dark:text-slate-300" role="status">
+              <Loader2 className="h-5 w-5 motion-safe:animate-spin" aria-hidden="true" />
+              订单趋势加载中
+            </div>
+          )}
+        </div>
       </div>
       {data && selectedDate && (
         <OrderTrendDetailsDialog key={selectedDate} orderDate={selectedDate} onClose={() => setSelectedDate(null)} />
